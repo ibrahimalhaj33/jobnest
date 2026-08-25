@@ -18,6 +18,9 @@ export interface EmployerProfile {
   company_location: string;
   company_website: string;
   about: string;
+  notify_new_applicant: boolean;
+  notify_job_reviewed: boolean;
+  notify_weekly_summary: boolean;
 }
 
 export interface User {
@@ -25,6 +28,7 @@ export interface User {
   full_name: string;
   email: string;
   role: Role;
+  two_factor_enabled: boolean;
   date_joined: string;
   seeker_profile: SeekerProfile | null;
   employer_profile: EmployerProfile | null;
@@ -33,6 +37,21 @@ export interface User {
 export interface AuthResponse {
   token: string;
   user: User;
+}
+
+/** Returned by login when the account has two-factor authentication on. */
+export interface TwoFactorChallenge {
+  two_factor_required: true;
+  challenge: string;
+  /** Partly hidden, e.g. "ma****@example.com". */
+  sent_to: string;
+  detail: string;
+}
+
+export type LoginResult = AuthResponse | TwoFactorChallenge;
+
+export function isTwoFactorChallenge(r: LoginResult): r is TwoFactorChallenge {
+  return 'two_factor_required' in r;
 }
 
 export type JobStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -61,7 +80,30 @@ export interface Job {
   created_at: string;
 }
 
-export type ApplicationStatus = 'PENDING' | 'REVIEWED' | 'ACCEPTED' | 'REJECTED';
+export type ApplicationStatus =
+  | 'PENDING'
+  | 'REVIEWED'
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'WITHDRAWN';
+
+export type ReportKind = 'JOB' | 'EMPLOYER' | 'MESSAGE';
+
+export interface Report {
+  id: number;
+  reporter_name: string;
+  reporter_email: string;
+  kind: ReportKind;
+  kind_display: string;
+  target_id: number;
+  target_label: string;
+  reason: string;
+  reason_display: string;
+  details: string;
+  status: 'OPEN' | 'ACTIONED' | 'DISMISSED';
+  admin_note: string;
+  created_at: string;
+}
 
 /** A seeker's view of their own application. */
 export interface Application {
@@ -73,7 +115,10 @@ export interface Application {
   status: ApplicationStatus;
   decision_message: string;
   decided_at: string | null;
+  withdrawn_at: string | null;
   has_feedback: boolean;
+  /** False once the employer has decided, or once already withdrawn. */
+  can_be_withdrawn: boolean;
   created_at: string;
 }
 
@@ -140,6 +185,9 @@ export interface Interview {
 
 export interface SupportTicket {
   id: number;
+  /** Who raised it. Useful to an administrator reviewing the queue. */
+  from_name: string;
+  from_email: string;
   subject: string;
   category: 'ACCOUNT' | 'JOBS' | 'TECHNICAL' | 'OTHER';
   message: string;

@@ -98,6 +98,11 @@ class ApplicationViewSet(viewsets.ReadOnlyModelViewSet):
                 {'detail': 'This application has already been decided.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if application.is_withdrawn:
+            return Response(
+                {'detail': 'The candidate has withdrawn this application.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         serializer = ApplicationDecisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -118,6 +123,45 @@ class ApplicationViewSet(viewsets.ReadOnlyModelViewSet):
                     f'{"accepted" if new_status == Application.Status.ACCEPTED else "rejected"}'
                 ),
                 message=message,
+                kind=Notification.Kind.APPLICATION_UPDATE,
+            )
+
+        return Response(ApplicationSerializer(application).data)
+
+    @action(detail=True, methods=['post'])
+    def withdraw(self, request, pk=None):
+        """
+        Withdraw an application before the employer has decided on it.
+
+        The record is kept rather than deleted, so the employer sees that the
+        candidate stepped back rather than the application silently vanishing.
+        """
+        application = get_object_or_404(
+            Application.objects.select_related('job', 'applicant'),
+            pk=pk,
+            applicant=request.user,
+        )
+
+        if application.is_decided:
+            return Response(
+                {'detail': 'This application has already been decided and cannot be withdrawn.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if application.is_withdrawn:
+            return Response(
+                {'detail': 'You have already withdrawn this application.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            application.status = Application.Status.WITHDRAWN
+            application.withdrawn_at = timezone.now()
+            application.save(update_fields=['status', 'withdrawn_at'])
+
+            notify(
+                recipient=application.job.employer,
+                title=f'{request.user.full_name} withdrew their application',
+                message=f'For "{application.job.title}".',
                 kind=Notification.Kind.APPLICATION_UPDATE,
             )
 

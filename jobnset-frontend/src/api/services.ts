@@ -18,10 +18,13 @@ import type {
   Interview,
   InterviewFeedback,
   Job,
+  LoginResult,
   Message,
   Notification,
   Paginated,
   PublicCompany,
+  Report,
+  ReportKind,
   Resume,
   ResumeTemplate,
   Role,
@@ -35,8 +38,26 @@ import type {
 /* ------------------------------- auth ------------------------------- */
 
 export const authApi = {
+  /** Returns a token, or a two-factor challenge when the account requires one. */
   login: (email: string, password: string) =>
-    api.post<AuthResponse>('/auth/login/', { email, password }),
+    api.post<LoginResult>('/auth/login/', { email, password }),
+
+  verifyLogin: (challenge: string, code: string) =>
+    api.post<AuthResponse>('/auth/login/verify/', { challenge, code }),
+
+  enableTwoFactor: () =>
+    api.post<{ challenge: string; sent_to: string; detail: string }>(
+      '/auth/2fa/enable/',
+    ),
+
+  confirmTwoFactor: (challenge: string, code: string) =>
+    api.post<{ detail: string; user: User }>('/auth/2fa/confirm/', {
+      challenge,
+      code,
+    }),
+
+  disableTwoFactor: (password: string) =>
+    api.post<{ detail: string; user: User }>('/auth/2fa/disable/', { password }),
 
   register: (data: {
     full_name: string;
@@ -55,8 +76,21 @@ export const authApi = {
 
   deleteAccount: (reason: string) => api.delete<void>('/auth/me/', { reason }),
 
+  changePassword: (data: {
+    current_password: string;
+    new_password: string;
+    new_password_confirm: string;
+  }) => api.post<{ detail: string; token: string }>('/auth/change-password/', data),
+
   requestPasswordReset: (email: string) =>
     api.post<{ detail: string }>('/auth/password-reset/', { email }),
+
+  confirmPasswordReset: (uid: string, token: string, newPassword: string) =>
+    api.post<{ detail: string }>('/auth/password-reset/confirm/', {
+      uid,
+      token,
+      new_password: newPassword,
+    }),
 };
 
 /* ------------------------------ profile ----------------------------- */
@@ -162,6 +196,28 @@ export const applicationsApi = {
   ) => api.post<InterviewFeedback>(`/applications/${applicationId}/feedback/`, data),
 
   receivedFeedback: () => api.get<Paginated<InterviewFeedback>>('/received-feedback/'),
+
+  withdraw: (applicationId: number) =>
+    api.post<Application>(`/applications/${applicationId}/withdraw/`),
+};
+
+/* ---------------------------- moderation ---------------------------- */
+
+export const reportsApi = {
+  /** Your own reports, or every report when signed in as an administrator. */
+  list: () => api.get<Paginated<Report>>('/reports/'),
+
+  create: (data: {
+    kind: ReportKind;
+    target_id: number;
+    reason: string;
+    details: string;
+  }) => api.post<Report>('/reports/', data),
+
+  review: (
+    id: number,
+    data: { status: 'ACTIONED' | 'DISMISSED'; admin_note: string; unpublish_job?: boolean },
+  ) => api.post<Report>(`/reports/${id}/review/`, data),
 };
 
 /* ---------------------------- messaging ----------------------------- */
@@ -203,10 +259,17 @@ export const interviewsApi = {
 /* ----------------------------- support ------------------------------ */
 
 export const supportApi = {
+  /** Your own tickets, or the whole queue when signed in as an administrator. */
   list: () => api.get<Paginated<SupportTicket>>('/support-tickets/'),
 
   create: (data: { subject: string; category: string; message: string }) =>
     api.post<SupportTicket>('/support-tickets/', data),
+
+  respond: (id: number, adminReply: string, resolve = true) =>
+    api.post<SupportTicket>(`/support-tickets/${id}/respond/`, {
+      admin_reply: adminReply,
+      resolve,
+    }),
 };
 
 /* ------------------------------ training ---------------------------- */

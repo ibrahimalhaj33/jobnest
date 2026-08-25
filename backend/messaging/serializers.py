@@ -103,10 +103,23 @@ class ScheduleInterviewSerializer(serializers.Serializer):
 
 
 class SupportTicketSerializer(serializers.ModelSerializer):
+    """
+    A support request.
+
+    The sender's name and email are exposed so an administrator reviewing the
+    queue knows who wrote it; the person who raised it only ever sees their own
+    tickets, so this reveals nothing to other users.
+    """
+
+    from_name = serializers.CharField(source='user.full_name', read_only=True)
+    from_email = serializers.EmailField(source='user.email', read_only=True)
+
     class Meta:
         model = SupportTicket
         fields = [
             'id',
+            'from_name',
+            'from_email',
             'subject',
             'category',
             'message',
@@ -115,3 +128,10 @@ class SupportTicketSerializer(serializers.ModelSerializer):
             'created_at',
         ]
         read_only_fields = ['status', 'admin_reply', 'created_at']
+
+
+class SupportReplySerializer(serializers.Serializer):
+    """An administrator's answer to a support request."""
+
+    admin_reply = serializers.CharField()
+    resolve = serializers.BooleanField(default=True)

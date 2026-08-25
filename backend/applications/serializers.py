@@ -16,6 +16,7 @@ class ApplicationSerializer(serializers.ModelSerializer):
     job_id = serializers.IntegerField(source='job.id', read_only=True)
     employer_id = serializers.IntegerField(source='job.employer_id', read_only=True)
     has_feedback = serializers.SerializerMethodField()
+    can_be_withdrawn = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Application
@@ -28,7 +29,9 @@ class ApplicationSerializer(serializers.ModelSerializer):
             'status',
             'decision_message',
             'decided_at',
+            'withdrawn_at',
             'has_feedback',
+            'can_be_withdrawn',
             'created_at',
         ]
 

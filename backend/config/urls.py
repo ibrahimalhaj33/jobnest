@@ -7,8 +7,10 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from accounts.views import (
+    ChangePasswordView,
     EmployerProfileView,
     GitHubImportView,
+    LoginVerifyView,
     LoginView,
     LogoutView,
     MeView,
@@ -20,6 +22,9 @@ from accounts.views import (
     ResumeTemplatesView,
     ResumeView,
     SeekerProfileView,
+    TwoFactorConfirmView,
+    TwoFactorDisableView,
+    TwoFactorEnableView,
 )
 from applications.views import (
     ApplicationViewSet,
@@ -31,6 +36,7 @@ from messaging.views import (
     InterviewViewSet,
     SupportTicketViewSet,
 )
+from moderation.views import ReportViewSet
 from jobs.views import JobViewSet, SavedJobViewSet
 from notifications.views import NotificationViewSet
 from training.views import (
@@ -52,6 +58,7 @@ router.register('notifications', NotificationViewSet, basename='notification')
 router.register('conversations', ConversationViewSet, basename='conversation')
 router.register('interviews', InterviewViewSet, basename='interview')
 router.register('support-tickets', SupportTicketViewSet, basename='support-ticket')
+router.register('reports', ReportViewSet, basename='report')
 router.register(
     'received-feedback', InterviewFeedbackViewSet, basename='received-feedback'
 )
@@ -59,8 +66,13 @@ router.register(
 auth_patterns = [
     path('register/', RegisterView.as_view(), name='register'),
     path('login/', LoginView.as_view(), name='login'),
+    path('login/verify/', LoginVerifyView.as_view(), name='login-verify'),
+    path('2fa/enable/', TwoFactorEnableView.as_view(), name='2fa-enable'),
+    path('2fa/confirm/', TwoFactorConfirmView.as_view(), name='2fa-confirm'),
+    path('2fa/disable/', TwoFactorDisableView.as_view(), name='2fa-disable'),
     path('logout/', LogoutView.as_view(), name='logout'),
     path('me/', MeView.as_view(), name='me'),
+    path('change-password/', ChangePasswordView.as_view(), name='change-password'),
     path('password-reset/', PasswordResetRequestView.as_view(), name='password-reset'),
     path(
         'password-reset/confirm/',

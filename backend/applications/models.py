@@ -19,6 +19,7 @@ class Application(models.Model):
         REVIEWED = 'REVIEWED', 'Under review'
         ACCEPTED = 'ACCEPTED', 'Accepted'
         REJECTED = 'REJECTED', 'Rejected'
+        WITHDRAWN = 'WITHDRAWN', 'Withdrawn by applicant'
 
     job = models.ForeignKey(
         Job, on_delete=models.CASCADE, related_name='applications'
@@ -36,6 +37,7 @@ class Application(models.Model):
     )
     decision_message = models.TextField(blank=True)
     decided_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
 
     # The employer's private rating of the candidate, 1-5.
     employer_rating = models.PositiveSmallIntegerField(
@@ -66,6 +68,15 @@ class Application(models.Model):
     @property
     def is_decided(self):
         return self.status in {self.Status.ACCEPTED, self.Status.REJECTED}
+
+    @property
+    def is_withdrawn(self):
+        return self.status == self.Status.WITHDRAWN
+
+    @property
+    def can_be_withdrawn(self):
+        """Only before the employer has decided, and only once."""
+        return not self.is_decided and not self.is_withdrawn
 
 
 class InterviewFeedback(models.Model):

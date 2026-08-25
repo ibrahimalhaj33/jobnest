@@ -9,7 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.models import User
-from accounts.permissions import IsEmployer
+from accounts.permissions import IsAdminRole, IsEmployer
 from applications.models import Application
 from notifications.models import Notification, notify
 
@@ -20,6 +20,7 @@ from .serializers import (
     MessageSerializer,
     ScheduleInterviewSerializer,
     StartConversationSerializer,
+    SupportReplySerializer,
     SupportTicketSerializer,
 )
 
@@ -228,14 +229,22 @@ class InterviewViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class SupportTicketViewSet(viewsets.ModelViewSet):
-    """Support requests, visible only to the person who raised them."""
+    """
+    Support requests.
+
+    Everyone sees the tickets they raised. Administrators see the whole queue,
+    because answering it is their job.
+    """
 
     serializer_class = SupportTicketSerializer
     permission_classes = [IsAuthenticated]
     http_method_names = ['get', 'post']
 
     def get_queryset(self):
-        return SupportTicket.objects.filter(user=self.request.user)
+        queryset = SupportTicket.objects.select_related('user')
+        if self.request.user.is_admin_role or self.request.user.is_superuser:
+            return queryset
+        return queryset.filter(user=self.request.user)
 
     def perform_create(self, serializer):
         ticket = serializer.save(user=self.request.user)
@@ -247,3 +256,33 @@ class SupportTicketViewSet(viewsets.ModelViewSet):
                 message=ticket.message[:120],
                 kind=Notification.Kind.SUPPORT,
             )
+
+    @action(
+        detail=True,
+        methods=['post'],
+        permission_classes=[IsAuthenticated, IsAdminRole],
+    )
+    def respond(self, request, pk=None):
+        """Answer a ticket and, by default, close it."""
+        ticket = get_object_or_404(
+            SupportTicket.objects.select_related('user'), pk=pk
+        )
+
+        serializer = SupportReplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reply = serializer.validated_data['admin_reply']
+
+        with transaction.atomic():
+            ticket.admin_reply = reply
+            if serializer.validated_data['resolve']:
+                ticket.status = SupportTicket.Status.RESOLVED
+            ticket.save(update_fields=['admin_reply', 'status'])
+
+            notify(
+                recipient=ticket.user,
+                title=f'Support replied about "{ticket.subject}"',
+                message=reply[:150],
+                kind=Notification.Kind.SUPPORT,
+            )
+
+        return Response(SupportTicketSerializer(ticket).data)

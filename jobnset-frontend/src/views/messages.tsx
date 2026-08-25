@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, LifeBuoy, Send, Video } from 'lucide-react';
 
 import { interviewsApi, messagesApi, supportApi } from '../api/services';
+import { useAuth } from '../auth';
 import { useAction, useLoad } from '../useApi';
-import type { Message } from '../types';
+import type { Message, SupportTicket } from '../types';
 import {
   Badge,
   Button,
@@ -60,7 +61,7 @@ function Thread({
       <SectionTitle>{title}</SectionTitle>
 
       <Card className="p-5 flex flex-col h-[480px]">
-        <div className="flex-1 overflow-y-auto space-y-3 mb-3 pr-1">
+        <div className="flex-1 overflow-y-auto space-y-3 mb-3 pe-1">
           {loading && <Loading />}
           {error && <ErrorNote message={error} onRetry={reload} />}
           {!loading && messages.length === 0 && (
@@ -161,7 +162,7 @@ export function MessagesView() {
         {conversations.map((c) => (
           <Card key={c.id} className="p-4">
             <button
-              className="w-full text-left"
+              className="w-full text-start"
               onClick={() => setOpen({ id: c.id, name: c.other_name })}
             >
               <div className="flex items-start justify-between">
@@ -176,7 +177,7 @@ export function MessagesView() {
                     {c.last_message}
                   </p>
                 </div>
-                <div className="flex flex-col items-end gap-1 shrink-0 pl-2">
+                <div className="flex flex-col items-end gap-1 shrink-0 ps-2">
                   {c.unread_count > 0 && <Badge tone="blue">{c.unread_count} new</Badge>}
                   <span className="text-[10px] text-[#A6AA9C]" style={styles.mono}>
                     {formatDate(c.updated_at)}
@@ -286,7 +287,108 @@ const categories = [
   { value: 'OTHER', label: 'Something else' },
 ];
 
+/** An administrator answering one request from the queue. */
+function RespondToTicket({
+  ticket,
+  onDone,
+  notify,
+}: {
+  ticket: SupportTicket;
+  onDone: () => void;
+  notify: (m: string) => void;
+}) {
+  const [reply, setReply] = useState(ticket.admin_reply);
+  const [resolve, setResolve] = useState(true);
+  const { pending, error, run } = useAction();
+
+  const send = () =>
+    run(async () => {
+      await supportApi.respond(ticket.id, reply, resolve);
+      notify(`Replied to ${ticket.from_name}`);
+      onDone();
+    });
+
+  return (
+    <div className="mt-3 pt-3 border-t border-[#E4E6DE] space-y-2">
+      <TextArea
+        rows={3}
+        className="!text-xs !py-2"
+        placeholder={`Reply to ${ticket.from_name}`}
+        value={reply}
+        onChange={(e) => setReply(e.target.value)}
+      />
+      <label className="flex items-center gap-2 text-xs text-[#5B5F52]">
+        <input
+          type="checkbox"
+          checked={resolve}
+          onChange={() => setResolve(!resolve)}
+          className="accent-[#2049E0]"
+        />
+        Mark as resolved
+      </label>
+      {error && <ErrorNote message={error} />}
+      <Button
+        variant="blue"
+        className="!py-2 text-xs"
+        disabled={pending || !reply.trim()}
+        onClick={send}
+      >
+        <Send size={13} /> {pending ? 'Sending…' : 'Send Reply'}
+      </Button>
+    </div>
+  );
+}
+
+/** The administrator's view: every request, with a reply box on each. */
+function SupportQueue({ notify }: { notify: (m: string) => void }) {
+  const { data, loading, error, reload } = useLoad(
+    useCallback(() => supportApi.list(), []),
+  );
+  const tickets = data?.results ?? [];
+  const open = tickets.filter((t) => t.status === 'OPEN').length;
+
+  return (
+    <div className="max-w-lg">
+      <SectionTitle
+        sub={`${open} open of ${tickets.length} request${tickets.length === 1 ? '' : 's'}`}
+      >
+        Support Requests
+      </SectionTitle>
+
+      {loading && <Loading />}
+      {error && <ErrorNote message={error} onRetry={reload} />}
+      {!loading && !error && tickets.length === 0 && (
+        <EmptyNote>Nobody has asked for help yet.</EmptyNote>
+      )}
+
+      <div className="space-y-3">
+        {tickets.map((t) => (
+          <Card key={t.id} className="p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-semibold text-[#12141C] text-sm">{t.subject}</p>
+                <p className="text-xs text-[#8B8F82]">
+                  {t.from_name} · {t.from_email}
+                </p>
+              </div>
+              <Badge tone={t.status === 'RESOLVED' ? 'green' : 'amber'}>
+                {t.status.toLowerCase()}
+              </Badge>
+            </div>
+            <p className="text-sm text-[#5B5F52] mt-2">{t.message}</p>
+            <p className="text-[10px] text-[#A6AA9C] mt-2" style={styles.mono}>
+              {t.category.toLowerCase()} · {formatDate(t.created_at)}
+            </p>
+            <RespondToTicket ticket={t} onDone={reload} notify={notify} />
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function SupportView({ notify }: { notify: (m: string) => void }) {
+  const { user } = useAuth();
   const { data, loading, error, reload } = useLoad(
     useCallback(() => supportApi.list(), []),
   );
@@ -302,6 +404,9 @@ export function SupportView({ notify }: { notify: (m: string) => void }) {
     });
 
   const tickets = data?.results ?? [];
+
+  // Administrators answer the queue rather than writing to themselves.
+  if (user?.role === 'ADMIN') return <SupportQueue notify={notify} />;
 
   return (
     <div className="max-w-lg space-y-6">

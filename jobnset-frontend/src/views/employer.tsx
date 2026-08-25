@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FileText, MessageSquare, Send, Star, Trash2, Video } from 'lucide-react';
+import { FileText, MessageSquare, Send, Star, Video } from 'lucide-react';
 
 import {
   applicationsApi,
-  authApi,
   interviewsApi,
   jobsApi,
   messagesApi,
@@ -205,7 +204,7 @@ function CandidateRating({
           </button>
         ))}
         {rating > 0 && (
-          <span className="text-xs text-[#8B8F82] ml-1" style={styles.mono}>
+          <span className="text-xs text-[#8B8F82] ms-1" style={styles.mono}>
             {rating}/5
           </span>
         )}
@@ -614,35 +613,3 @@ export function SupervisorReviewView({ notify }: { notify: (m: string) => void }
   );
 }
 
-/* ============================= Settings ============================ */
-
-export function EmployerSettings({ notify }: { notify: (m: string) => void }) {
-  const { logout } = useAuth();
-  const [reason, setReason] = useState('');
-  const { pending, error, run } = useAction();
-
-  const deleteAccount = () =>
-    run(async () => {
-      await authApi.deleteAccount(reason);
-      notify('Account deleted');
-      await logout();
-    });
-
-  return (
-    <div className="max-w-lg">
-      <SectionTitle sub="Manage your employer account">Settings</SectionTitle>
-      <Card className="p-5">
-        <Field
-          className="mb-3"
-          placeholder="Reason for leaving (optional)"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-        />
-        {error && <ErrorNote message={error} />}
-        <Button variant="danger" className="w-full" disabled={pending} onClick={deleteAccount}>
-          <Trash2 size={14} /> {pending ? 'Deleting…' : 'Delete My Account'}
-        </Button>
-      </Card>
-    </div>
-  );
-}

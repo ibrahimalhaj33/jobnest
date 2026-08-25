@@ -13,11 +13,15 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .github import GitHubError, build_experience_summary, fetch_profile
-from .models import EmployerProfile, Resume, SeekerProfile, User
+from .models import EmployerProfile, Resume, SeekerProfile, TwoFactorCode, User
 from .pdf import DEFAULT_TEMPLATE, TEMPLATES, build_resume_pdf
 from .permissions import IsEmployer, IsSeeker
+from .two_factor import consume, send_code
 from .serializers import (
+    ChangePasswordSerializer,
     DeleteAccountSerializer,
+    DisableTwoFactorSerializer,
+    TwoFactorVerifySerializer,
     EmployerProfileSerializer,
     LoginSerializer,
     PasswordResetConfirmSerializer,
@@ -27,6 +31,13 @@ from .serializers import (
     SeekerProfileSerializer,
     UserSerializer,
 )
+
+
+def _mask_email(email):
+    """Show enough of the address to recognise it, not enough to reveal it."""
+    name, _, domain = email.partition('@')
+    visible = name[:2] if len(name) > 2 else name[:1]
+    return f'{visible}{"*" * max(len(name) - len(visible), 1)}@{domain}'
 
 
 def _auth_response(user, http_status=status.HTTP_200_OK):
@@ -49,12 +60,126 @@ class RegisterView(APIView):
 
 
 class LoginView(APIView):
+    """
+    Sign in with an email and password.
+
+    When the account has two-factor authentication turned on, no token is
+    returned here. A code is emailed instead, and the caller finishes at
+    `/api/auth/login/verify/` with the challenge from this response.
+    """
+
     permission_classes = [AllowAny]
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
-        return _auth_response(serializer.validated_data['user'])
+        user = serializer.validated_data['user']
+
+        if user.two_factor_enabled:
+            record = send_code(user, TwoFactorCode.Purpose.LOGIN)
+            return Response(
+                {
+                    'two_factor_required': True,
+                    'challenge': str(record.challenge),
+                    'sent_to': _mask_email(user.email),
+                    'detail': 'We sent a sign-in code to your email.',
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return _auth_response(user)
+
+
+class LoginVerifyView(APIView):
+    """Second step of signing in: exchange a valid code for a token."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = TwoFactorVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user, reason = consume(
+            serializer.validated_data['challenge'],
+            serializer.validated_data['code'],
+            TwoFactorCode.Purpose.LOGIN,
+        )
+        if user is None:
+            return Response({'detail': reason}, status=status.HTTP_400_BAD_REQUEST)
+
+        return _auth_response(user)
+
+
+class TwoFactorEnableView(APIView):
+    """Send a code to confirm the address before turning the feature on."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if request.user.two_factor_enabled:
+            return Response(
+                {'detail': 'Two-factor authentication is already on.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        record = send_code(request.user, TwoFactorCode.Purpose.ENABLE)
+        return Response(
+            {
+                'challenge': str(record.challenge),
+                'sent_to': _mask_email(request.user.email),
+                'detail': 'We sent a confirmation code to your email.',
+            }
+        )
+
+
+class TwoFactorConfirmView(APIView):
+    """Turn the feature on once the emailed code checks out."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = TwoFactorVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user, reason = consume(
+            serializer.validated_data['challenge'],
+            serializer.validated_data['code'],
+            TwoFactorCode.Purpose.ENABLE,
+        )
+        if user is None:
+            return Response({'detail': reason}, status=status.HTTP_400_BAD_REQUEST)
+        if user != request.user:
+            return Response(
+                {'detail': 'That code belongs to a different account.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.two_factor_enabled = True
+        user.save(update_fields=['two_factor_enabled'])
+        return Response(
+            {'detail': 'Two-factor authentication is on.', 'user': UserSerializer(user).data}
+        )
+
+
+class TwoFactorDisableView(APIView):
+    """Turn it off, confirming with the account password first."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = DisableTwoFactorSerializer(
+            data=request.data, context={'request': request}
+        )
+        serializer.is_valid(raise_exception=True)
+
+        user = request.user
+        user.two_factor_enabled = False
+        user.save(update_fields=['two_factor_enabled'])
+        TwoFactorCode.objects.filter(user=user, used_at__isnull=True).delete()
+
+        return Response(
+            {'detail': 'Two-factor authentication is off.', 'user': UserSerializer(user).data}
+        )
 
 
 class LogoutView(APIView):
@@ -90,6 +215,31 @@ class MeView(APIView):
         user.save(update_fields=['is_active'])
         Token.objects.filter(user=user).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ChangePasswordView(APIView):
+    """
+    Change the password without going through the email reset flow.
+
+    Every existing token is discarded so other devices are signed out, and a
+    fresh one is returned so the device making the change stays signed in.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(
+            data=request.data, context={'request': request}
+        )
+        serializer.is_valid(raise_exception=True)
+
+        user = request.user
+        user.set_password(serializer.validated_data['new_password'])
+        user.save(update_fields=['password'])
+
+        Token.objects.filter(user=user).delete()
+        token = Token.objects.create(user=user)
+        return Response({'detail': 'Your password has been changed.', 'token': token.key})
 
 
 class SeekerProfileView(RetrieveUpdateAPIView):

@@ -1,5 +1,11 @@
+import datetime
+import secrets
+import uuid
+
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
+from django.utils import timezone
 
 
 class UserManager(BaseUserManager):
@@ -56,6 +62,11 @@ class User(AbstractUser):
     full_name = models.CharField(max_length=120)
     role = models.CharField(max_length=10, choices=Role.choices, default=Role.SEEKER)
 
+    # When on, signing in needs a one-time code emailed to this address.
+    two_factor_enabled = models.BooleanField(
+        default=False, verbose_name='two-factor authentication'
+    )
+
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['full_name']
 
@@ -78,6 +89,91 @@ class User(AbstractUser):
     @property
     def is_admin_role(self):
         return self.role == self.Role.ADMIN
+
+
+class TwoFactorCode(models.Model):
+    """
+    A one-time code sent by email.
+
+    The code itself is hashed, exactly as a password is, so reading the
+    database does not hand someone a working code. A code is single use, valid
+    for ten minutes, and gives up after a handful of wrong guesses.
+    """
+
+    class Purpose(models.TextChoices):
+        LOGIN = 'LOGIN', 'Sign in'
+        ENABLE = 'ENABLE', 'Turn on two-factor authentication'
+
+    LIFETIME = datetime.timedelta(minutes=10)
+    MAX_ATTEMPTS = 5
+    CODE_LENGTH = 6
+
+    # Sent to the client instead of the code, so one cannot be guessed from
+    # a predictable identifier.
+    challenge = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    user = models.ForeignKey(
+        'accounts.User', on_delete=models.CASCADE, related_name='two_factor_codes'
+    )
+    purpose = models.CharField(
+        max_length=10, choices=Purpose.choices, default=Purpose.LOGIN
+    )
+    code_hash = models.CharField(max_length=128)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['challenge'])]
+
+    def __str__(self):
+        return f'{self.get_purpose_display()} code for {self.user.email}'
+
+    @classmethod
+    def issue(cls, user, purpose):
+        """
+        Create a fresh code, returning the record and the plain code to send.
+
+        Any earlier unused code for the same purpose is discarded, so only the
+        most recent email ever works.
+        """
+        cls.objects.filter(user=user, purpose=purpose, used_at__isnull=True).delete()
+
+        code = ''.join(secrets.choice('0123456789') for _ in range(cls.CODE_LENGTH))
+        record = cls.objects.create(
+            user=user,
+            purpose=purpose,
+            code_hash=make_password(code),
+            expires_at=timezone.now() + cls.LIFETIME,
+        )
+        return record, code
+
+    @property
+    def is_expired(self):
+        return timezone.now() >= self.expires_at
+
+    @property
+    def is_usable(self):
+        return (
+            self.used_at is None
+            and not self.is_expired
+            and self.attempts < self.MAX_ATTEMPTS
+        )
+
+    def verify(self, code):
+        """Check a submitted code, counting the attempt either way."""
+        if not self.is_usable:
+            return False
+
+        if not check_password(code, self.code_hash):
+            self.attempts += 1
+            self.save(update_fields=['attempts'])
+            return False
+
+        self.used_at = timezone.now()
+        self.save(update_fields=['used_at'])
+        return True
 
 
 class SeekerProfile(models.Model):
@@ -120,6 +216,11 @@ class EmployerProfile(models.Model):
     company_location = models.CharField(max_length=120, blank=True)
     company_website = models.URLField(blank=True)
     about = models.TextField(blank=True)
+
+    # Alert preferences, mirroring the ones a seeker has.
+    notify_new_applicant = models.BooleanField(default=True)
+    notify_job_reviewed = models.BooleanField(default=True)
+    notify_weekly_summary = models.BooleanField(default=False)
 
     def __str__(self):
         return self.company_name

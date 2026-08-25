@@ -37,7 +37,7 @@ function BarRow({ label, value, max, hint }: { label: string; value: number; max
   return (
     <div className="mb-3">
       <div className="flex items-center justify-between text-xs mb-1">
-        <span className="text-[#12141C] font-medium truncate pr-2">{label}</span>
+        <span className="text-[#12141C] font-medium truncate pe-2">{label}</span>
         <span className="text-[#8B8F82] shrink-0" style={styles.mono}>
           {value}
           {hint ? ` · ${hint}` : ''}

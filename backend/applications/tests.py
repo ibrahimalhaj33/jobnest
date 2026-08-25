@@ -174,6 +174,61 @@ class ApplicationDecisionTests(APITestCase):
         response = self.client.post(self.url, {'status': Application.Status.REJECTED})
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_applicant_can_withdraw_before_a_decision(self):
+        """FR38 — withdrawing an application."""
+        self.client.force_authenticate(self.seeker)
+        response = self.client.post(
+            reverse('application-withdraw', args=[self.application.id])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, Application.Status.WITHDRAWN)
+        self.assertIsNotNone(self.application.withdrawn_at)
+        # The record is kept, not deleted.
+        self.assertTrue(Application.objects.filter(pk=self.application.id).exists())
+
+    def test_withdrawing_notifies_the_employer(self):
+        self.client.force_authenticate(self.seeker)
+        self.client.post(reverse('application-withdraw', args=[self.application.id]))
+        self.assertTrue(
+            self.employer.notifications.filter(title__contains='withdrew').exists()
+        )
+
+    def test_cannot_withdraw_after_a_decision(self):
+        self.application.status = Application.Status.ACCEPTED
+        self.application.save(update_fields=['status'])
+
+        self.client.force_authenticate(self.seeker)
+        response = self.client.post(
+            reverse('application-withdraw', args=[self.application.id])
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_cannot_withdraw_twice(self):
+        self.client.force_authenticate(self.seeker)
+        self.client.post(reverse('application-withdraw', args=[self.application.id]))
+        response = self.client.post(
+            reverse('application-withdraw', args=[self.application.id])
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_only_the_applicant_can_withdraw(self):
+        intruder = make_user('intruder@example.com', User.Role.SEEKER)
+        self.client.force_authenticate(intruder)
+        response = self.client.post(
+            reverse('application-withdraw', args=[self.application.id])
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_employer_cannot_decide_on_a_withdrawn_application(self):
+        self.client.force_authenticate(self.seeker)
+        self.client.post(reverse('application-withdraw', args=[self.application.id]))
+
+        self.client.force_authenticate(self.employer)
+        response = self.client.post(self.url, {'status': Application.Status.ACCEPTED})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_pending_is_not_an_allowed_decision(self):
         self.client.force_authenticate(self.employer)
         response = self.client.post(self.url, {'status': Application.Status.PENDING})

@@ -14,6 +14,7 @@ import {
   Share2,
   Star,
   Trash2,
+  Undo2,
   Wallet,
   X,
 } from 'lucide-react';
@@ -24,13 +25,12 @@ import {
   coursesApi,
   jobsApi,
   messagesApi,
-  profileApi,
   resumeApi,
   savedJobsApi,
-  authApi,
 } from '../api/services';
 import { useAuth } from '../auth';
-import { LanguageToggle, useLanguage } from '../i18n';
+import { useLanguage } from '../i18n';
+import { ReportButton } from './report';
 import { errorMessage, useAction, useLoad } from '../useApi';
 import type {
   Application,
@@ -241,6 +241,12 @@ export function RecommendationsView({
                 {saved.includes(j.id) ? <Check size={14} /> : t('action.save')}
               </Button>
               <ShareJobButton job={j} notify={notify} />
+              <ReportButton
+                kind="JOB"
+                targetId={j.id}
+                label={`${j.title} at ${j.company}`}
+                notify={notify}
+              />
             </div>
           </Card>
         ))}
@@ -366,9 +372,9 @@ export function ShareJobButton({
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 bottom-10 w-56 bg-white border border-[#E4E6DE] rounded-xl shadow-lg z-50 p-2">
+          <div className="absolute end-0 bottom-10 w-56 bg-white border border-[#E4E6DE] rounded-xl shadow-lg z-50 p-2">
             <button
-              className="w-full text-left text-xs px-2 py-2 rounded hover:bg-[#F5F6F2] flex items-center gap-2"
+              className="w-full text-start text-xs px-2 py-2 rounded hover:bg-[#F5F6F2] flex items-center gap-2"
               onClick={() => {
                 shareOnWhatsApp(text, url);
                 setOpen(false);
@@ -377,7 +383,7 @@ export function ShareJobButton({
               <Share2 size={13} /> Send via WhatsApp
             </button>
             <button
-              className="w-full text-left text-xs px-2 py-2 rounded hover:bg-[#F5F6F2] flex items-center gap-2"
+              className="w-full text-start text-xs px-2 py-2 rounded hover:bg-[#F5F6F2] flex items-center gap-2"
               onClick={async () => {
                 notify(
                   (await copyToClipboard(url))
@@ -414,6 +420,8 @@ function applicationSteps(a: Application, t: (k: string) => string): TrailStep[]
           ? t('applications.accepted')
           : a.status === 'REJECTED'
           ? t('applications.rejected')
+          : a.status === 'WITHDRAWN'
+          ? t('applications.withdrawn')
           : t('applications.pending'),
       subtitle: a.decision_message || undefined,
     },
@@ -547,7 +555,7 @@ function MessageEmployer({
     return (
       <Button
         variant="outline"
-        className="!py-2 text-xs mt-3 ml-2"
+        className="!py-2 text-xs mt-3 ms-2"
         onClick={() => setOpen(true)}
       >
         <MessageSquare size={13} /> Message employer
@@ -586,6 +594,66 @@ function MessageEmployer({
   );
 }
 
+/** Step back from an application before the employer has decided. */
+function WithdrawApplication({
+  application,
+  onDone,
+  notify,
+}: {
+  application: Application;
+  onDone: () => void;
+  notify: (m: string) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const { pending, error, run } = useAction();
+
+  const withdraw = () =>
+    run(async () => {
+      await applicationsApi.withdraw(application.id);
+      notify(`Withdrew your application for ${application.title}`);
+      onDone();
+    });
+
+  if (!confirming) {
+    return (
+      <Button
+        variant="outline"
+        className="!py-2 text-xs mt-3"
+        onClick={() => setConfirming(true)}
+      >
+        <Undo2 size={13} /> Withdraw
+      </Button>
+    );
+  }
+
+  return (
+    <div className="mt-3 w-full space-y-2 rounded-lg bg-[#F5F6F2] p-3">
+      <p className="text-xs text-[#C23A3A]">
+        Withdraw this application? The employer will be told, and you cannot apply
+        to this job again.
+      </p>
+      {error && <ErrorNote message={error} />}
+      <div className="flex gap-2">
+        <Button
+          variant="dangerSolid"
+          className="flex-1 !py-2 text-xs"
+          disabled={pending}
+          onClick={withdraw}
+        >
+          {pending ? 'Withdrawing…' : 'Yes, withdraw'}
+        </Button>
+        <Button
+          variant="outline"
+          className="flex-1 !py-2 text-xs"
+          onClick={() => setConfirming(false)}
+        >
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function ApplicationsView({ notify }: { notify: (m: string) => void }) {
   const { t } = useLanguage();
   const { data, loading, error, reload } = useLoad(
@@ -608,7 +676,11 @@ export function ApplicationsView({ notify }: { notify: (m: string) => void }) {
 
       <div className="space-y-4">
         {applications.map((a) => {
-          const decided = a.status === 'ACCEPTED' || a.status === 'REJECTED';
+          // The trail is complete once the application has an outcome of any
+          // kind; feedback is only meaningful when the employer decided.
+          const decidedByEmployer =
+            a.status === 'ACCEPTED' || a.status === 'REJECTED';
+          const finished = decidedByEmployer || a.status === 'WITHDRAWN';
           return (
             <Card key={a.id} className="p-5">
               <div className="flex items-start justify-between mb-4">
@@ -624,18 +696,27 @@ export function ApplicationsView({ notify }: { notify: (m: string) => void }) {
                       ? 'green'
                       : a.status === 'REJECTED'
                       ? 'red'
+                      : a.status === 'WITHDRAWN'
+                      ? 'slate'
                       : 'amber'
                   }
                 >
                   {a.status.toLowerCase()}
                 </Badge>
               </div>
-              <Trail steps={applicationSteps(a, t)} activeIndex={decided ? 3 : 1} />
-              <div className="flex flex-wrap items-start">
-                {decided && (
+              <Trail steps={applicationSteps(a, t)} activeIndex={finished ? 3 : 1} />
+              <div className="flex flex-wrap items-start gap-2">
+                {decidedByEmployer && (
                   <LeaveFeedback application={a} onDone={reload} notify={notify} />
                 )}
                 <MessageEmployer application={a} notify={notify} />
+                {a.can_be_withdrawn && (
+                  <WithdrawApplication
+                    application={a}
+                    onDone={reload}
+                    notify={notify}
+                  />
+                )}
               </div>
             </Card>
           );
@@ -1083,7 +1164,7 @@ function AssessmentResultPanel({
         {result.results.map((r) => (
           <div
             key={r.question_id}
-            className="border-l-2 pl-3"
+            className="border-s-2 ps-3"
             style={{ borderColor: r.is_correct ? '#14A866' : '#D64545' }}
           >
             <p className="text-sm text-[#12141C] flex items-start gap-1.5">
@@ -1323,7 +1404,7 @@ export function ChatAI() {
         Career Assistant
       </SectionTitle>
       <Card className="p-5 flex flex-col h-[480px]">
-        <div className="flex-1 overflow-y-auto space-y-3 mb-3 pr-1">
+        <div className="flex-1 overflow-y-auto space-y-3 mb-3 pe-1">
           {messages.map((m, i) => (
             <div
               key={i}
@@ -1371,145 +1452,3 @@ export function ChatAI() {
   );
 }
 
-/* ============================= Settings ============================ */
-
-const preferenceFields = [
-  { key: 'notify_new_job', labelKey: 'settings.newJob' },
-  { key: 'notify_application_update', labelKey: 'settings.applicationUpdate' },
-  { key: 'notify_weekly_summary', labelKey: 'settings.weekly' },
-] as const;
-
-export function SeekerSettings({ notify }: { notify: (m: string) => void }) {
-  const { logout } = useAuth();
-  const { t } = useLanguage();
-  const { data, loading, error, reload } = useLoad(
-    useCallback(() => profileApi.getSeeker(), []),
-  );
-
-  const [prefs, setPrefs] = useState({
-    notify_new_job: false,
-    notify_application_update: true,
-    notify_weekly_summary: true,
-  });
-  const { pending, error: saveError, run } = useAction();
-
-  const [reason, setReason] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const deleteAction = useAction();
-
-  useEffect(() => {
-    if (data) {
-      setPrefs({
-        notify_new_job: data.notify_new_job,
-        notify_application_update: data.notify_application_update,
-        notify_weekly_summary: data.notify_weekly_summary,
-      });
-    }
-  }, [data]);
-
-  const savePrefs = () =>
-    run(async () => {
-      await profileApi.updateSeeker(prefs);
-      notify('Preferences saved');
-    });
-
-  const deleteAccount = () =>
-    deleteAction.run(async () => {
-      await authApi.deleteAccount(reason);
-      notify('Account deleted');
-      await logout();
-    });
-
-  return (
-    <div className="max-w-lg space-y-6">
-      <div>
-        <SectionTitle sub={t('settings.languageSubtitle')}>
-          {t('settings.language')}
-        </SectionTitle>
-        <Card className="p-5">
-          <LanguageToggle />
-        </Card>
-      </div>
-
-      <div>
-        <SectionTitle sub={t('settings.notificationsSubtitle')}>
-          {t('settings.notifications')}
-        </SectionTitle>
-        {loading && <Loading />}
-        {error && <ErrorNote message={error} onRetry={reload} />}
-        {!loading && !error && (
-          <Card className="p-5 space-y-3">
-            {preferenceFields.map((p) => (
-              <label
-                key={p.key}
-                className="flex items-center gap-2.5 text-sm text-[#12141C]"
-              >
-                <input
-                  type="checkbox"
-                  checked={prefs[p.key]}
-                  onChange={() => setPrefs({ ...prefs, [p.key]: !prefs[p.key] })}
-                  className="accent-[#2049E0]"
-                />
-                {t(p.labelKey)}
-              </label>
-            ))}
-            {saveError && <ErrorNote message={saveError} />}
-            <Button
-              variant="blue"
-              className="!py-2 text-xs mt-1"
-              disabled={pending}
-              onClick={savePrefs}
-            >
-              {pending ? t('action.saving') : t('settings.savePreferences')}
-            </Button>
-          </Card>
-        )}
-      </div>
-
-      <div>
-        <SectionTitle sub={t('settings.deleteSubtitle')}>
-          {t('settings.deleteAccount')}
-        </SectionTitle>
-        <Card className="p-5">
-          <Field
-            className="mb-3"
-            placeholder={t('settings.reason')}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-          />
-          {deleteAction.error && <ErrorNote message={deleteAction.error} />}
-          {!confirmDelete ? (
-            <Button
-              variant="danger"
-              className="w-full"
-              onClick={() => setConfirmDelete(true)}
-            >
-              <Trash2 size={14} /> {t('settings.deleteButton')}
-            </Button>
-          ) : (
-            <div className="space-y-2">
-              <p className="text-xs text-[#C23A3A]">{t('settings.confirmDelete')}</p>
-              <div className="flex gap-2">
-                <Button
-                  variant="dangerSolid"
-                  className="flex-1 !py-2 text-xs"
-                  disabled={deleteAction.pending}
-                  onClick={deleteAccount}
-                >
-                  {deleteAction.pending ? t('action.saving') : t('settings.yesDelete')}
-                </Button>
-                <Button
-                  variant="outline"
-                  className="flex-1 !py-2 text-xs"
-                  onClick={() => setConfirmDelete(false)}
-                >
-                  {t('action.cancel')}
-                </Button>
-              </div>
-            </div>
-          )}
-        </Card>
-      </div>
-    </div>
-  );
-}

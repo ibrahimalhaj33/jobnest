@@ -10,13 +10,19 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 
 import { authApi } from './api/services';
 import { clearToken, getToken, setToken } from './api/client';
-import type { Role, User } from './types';
+import { isTwoFactorChallenge, type Role, type TwoFactorChallenge, type User } from './types';
 
 interface AuthContextValue {
   user: User | null;
   /** True while the stored token is being checked on first load. */
   initialising: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  /**
+   * Sign in. Resolves to a challenge when the account has two-factor
+   * authentication on, in which case no session is created until
+   * `completeTwoFactor` succeeds.
+   */
+  login: (email: string, password: string) => Promise<TwoFactorChallenge | null>;
+  completeTwoFactor: (challenge: string, code: string) => Promise<void>;
   register: (data: {
     full_name: string;
     email: string;
@@ -64,7 +70,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    const { token, user: signedIn } = await authApi.login(email, password);
+    const result = await authApi.login(email, password);
+    if (isTwoFactorChallenge(result)) return result;
+
+    setToken(result.token);
+    setUser(result.user);
+    return null;
+  }, []);
+
+  const completeTwoFactor = useCallback(async (challenge: string, code: string) => {
+    const { token, user: signedIn } = await authApi.verifyLogin(challenge, code);
     setToken(token);
     setUser(signedIn);
   }, []);
@@ -90,7 +105,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, initialising, login, register, logout, refresh }}>
+    <AuthContext.Provider
+      value={{ user, initialising, login, completeTwoFactor, register, logout, refresh }}
+    >
       {children}
     </AuthContext.Provider>
   );

@@ -55,6 +55,7 @@ LOCAL_APPS = [
     'applications',   # the seeker <-> employer application transaction
     'training',       # training courses, assessments and registrations
     'messaging',      # direct messages, interviews and support tickets
+    'moderation',     # reports of suspicious jobs, employers and messages
     'notifications',  # in-app alerts written by the other apps
 ]
 
@@ -184,13 +185,33 @@ MEDIA_ROOT = BASE_DIR / 'media'
 # --------------------------------------------------------------------------
 # Email
 # --------------------------------------------------------------------------
-# The console backend prints messages to the terminal, which is enough to
-# demonstrate the password-reset flow without configuring an SMTP server.
+# By default messages are printed to the terminal, which is enough to
+# demonstrate password resets and one-time codes without an SMTP account.
+#
+# Setting EMAIL_HOST in `.env` switches to real delivery. For Gmail, use
+# smtp.gmail.com on port 587 with an App Password, not the account password.
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# Lower case on purpose: Django treats upper-case names in this module as
+# settings, and rejects the deprecated EMAIL_* settings alongside MAILERS.
+_email_host = env('EMAIL_HOST', default='')
 
-DEFAULT_FROM_EMAIL = 'no-reply@jobnest.jo'
+if _email_host:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'HOST': _email_host,
+            'PORT': env.int('EMAIL_PORT', default=587),
+            'USERNAME': env('EMAIL_USER', default=''),
+            'PASSWORD': env('EMAIL_PASSWORD', default=''),
+            'USE_TLS': env.bool('EMAIL_USE_TLS', default=True),
+            'TIMEOUT': 10,
+        },
+    }
+else:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        },
+    }
+
+DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='no-reply@jobnest.jo')

@@ -25,7 +25,15 @@ class SeekerProfileSerializer(serializers.ModelSerializer):
 class EmployerProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = EmployerProfile
-        fields = ['company_name', 'company_location', 'company_website', 'about']
+        fields = [
+            'company_name',
+            'company_location',
+            'company_website',
+            'about',
+            'notify_new_applicant',
+            'notify_job_reviewed',
+            'notify_weekly_summary',
+        ]
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -41,11 +49,18 @@ class UserSerializer(serializers.ModelSerializer):
             'full_name',
             'email',
             'role',
+            'two_factor_enabled',
             'date_joined',
             'seeker_profile',
             'employer_profile',
         ]
-        read_only_fields = ['id', 'email', 'role', 'date_joined']
+        read_only_fields = [
+            'id',
+            'email',
+            'role',
+            'two_factor_enabled',
+            'date_joined',
+        ]
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -127,6 +142,24 @@ class LoginSerializer(serializers.Serializer):
         return attrs
 
 
+class TwoFactorVerifySerializer(serializers.Serializer):
+    """Second step of signing in, or of turning the feature on."""
+
+    challenge = serializers.UUIDField()
+    code = serializers.CharField(max_length=10)
+
+
+class DisableTwoFactorSerializer(serializers.Serializer):
+    """Turning it off asks for the password, so a borrowed session cannot."""
+
+    password = serializers.CharField(write_only=True)
+
+    def validate_password(self, value):
+        if not self.context['request'].user.check_password(value):
+            raise serializers.ValidationError('Your password is not correct.')
+        return value
+
+
 class ResumeSerializer(serializers.ModelSerializer):
     class Meta:
         model = Resume
@@ -160,6 +193,38 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         except DjangoValidationError as exc:
             raise serializers.ValidationError(list(exc.messages))
         return value
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    """Change the password of the signed-in account."""
+
+    current_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True)
+    new_password_confirm = serializers.CharField(write_only=True)
+
+    def validate_current_password(self, value):
+        user = self.context['request'].user
+        if not user.check_password(value):
+            raise serializers.ValidationError('Your current password is not correct.')
+        return value
+
+    def validate_new_password(self, value):
+        try:
+            validate_password(value, user=self.context['request'].user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(list(exc.messages))
+        return value
+
+    def validate(self, attrs):
+        if attrs['new_password'] != attrs['new_password_confirm']:
+            raise serializers.ValidationError(
+                {'new_password_confirm': 'The two passwords do not match.'}
+            )
+        if attrs['current_password'] == attrs['new_password']:
+            raise serializers.ValidationError(
+                {'new_password': 'The new password must be different from the old one.'}
+            )
+        return attrs
 
 
 class DeleteAccountSerializer(serializers.Serializer):

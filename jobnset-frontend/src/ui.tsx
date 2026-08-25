@@ -60,14 +60,14 @@ export function Field({ icon: Icon, className = '', ...props }: FieldProps) {
       {Icon && (
         <Icon
           size={16}
-          className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8B8F82]"
+          className="absolute start-3 top-1/2 -translate-y-1/2 text-[#8B8F82]"
         />
       )}
       <input
         {...props}
         className={`w-full ${
-          Icon ? 'pl-9' : 'pl-3'
-        } pr-3 py-2.5 rounded-lg border border-[#DCDFD6] bg-white text-sm text-[#12141C] placeholder:text-[#A6AA9C] outline-none focus:border-[#2049E0] focus:ring-2 focus:ring-[#2049E0]/15 transition disabled:bg-[#F5F6F2] disabled:text-[#8B8F82]`}
+          Icon ? 'ps-9' : 'ps-3'
+        } pe-3 py-2.5 rounded-lg border border-[#DCDFD6] bg-white text-sm text-[#12141C] placeholder:text-[#A6AA9C] outline-none focus:border-[#2049E0] focus:ring-2 focus:ring-[#2049E0]/15 transition disabled:bg-[#F5F6F2] disabled:text-[#8B8F82]`}
         style={styles.body}
       />
     </div>
@@ -197,9 +197,9 @@ export function Trail({
   activeIndex: number;
 }) {
   return (
-    <div className="relative pl-2">
+    <div className="relative ps-2">
       <div
-        className="absolute left-[15px] top-2 bottom-2 w-px"
+        className="absolute start-[15px] top-2 bottom-2 w-px"
         style={{
           backgroundImage:
             'linear-gradient(to bottom, #C7CEDB 0 6px, transparent 6px 12px)',
@@ -291,6 +291,41 @@ export function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleDateString('en-GB');
+}
+
+/**
+ * A short, human relative time: "just now", "2h ago", "yesterday".
+ * Falls back to the date once something is more than a week old, because by
+ * then the exact day is more useful than the elapsed time.
+ */
+export function relativeTime(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return iso;
+
+  const seconds = Math.round((Date.now() - then) / 1000);
+  if (seconds < 60) return 'just now';
+
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+
+  const days = Math.round(hours / 24);
+  if (days === 1) return 'yesterday';
+  if (days < 7) return `${days}d ago`;
+
+  return formatDate(iso);
+}
+
+/** Pull the first URL out of a string, and return the text without it. */
+export function extractLink(text: string): { text: string; url: string | null } {
+  const match = text.match(/https?:\/\/\S+/);
+  if (!match) return { text, url: null };
+  return {
+    text: text.replace(match[0], '').replace(/[—–-]\s*(join at)?\s*$/i, '').trim(),
+    url: match[0],
+  };
 }
 
 /* ----------------------------- sharing ----------------------------- */
